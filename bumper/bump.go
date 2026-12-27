@@ -14,6 +14,8 @@ const newPkgrel = "pkgrel=1"
 
 var (
 	pkgrelPattern = regexp.MustCompile(`pkgrel=\d`)
+	derivedPkgver = regexp.MustCompile(`(?m)^pkgver="?\$\{(_pkgver|_cranver)//(?:-|\[:-\])/\.\}"?[ \t]*$`)
+	rawPkgver     = regexp.MustCompile(`(?m)^(_pkgver|_cranver)=["']?([0-9]+(?:[.-][0-9]+)+)["']?[ \t]*$`)
 	ErrBumpAction = errors.New("bump action error")
 )
 
@@ -90,9 +92,12 @@ func (action *BumpAction) bump(pkg *pack.Package) error {
 	if err != nil {
 		return fmt.Errorf("PKGBUILD reading error: %w", err)
 	}
-	updatedPkgbuild := strings.ReplaceAll(
+	updatedPkgbuild, err := updatePkgver(
 		string(pkgbuild), pkg.Pkgver.GetVersionStr(), pkg.UpstreamVersion.GetVersionStr(),
 	)
+	if err != nil {
+		return err
+	}
 	if pkg.Pkgrel != "1" {
 		updatedPkgbuild = pkgrelPattern.ReplaceAllString(updatedPkgbuild, newPkgrel)
 	}
@@ -101,6 +106,28 @@ func (action *BumpAction) bump(pkg *pack.Package) error {
 		return fmt.Errorf("PKGBUILD writing error: %w", err)
 	}
 	return nil
+}
+
+func updatePkgver(pkgbuild, current, latest string) (string, error) {
+	// CRAN tarballs can use 1.2-3 while .SRCINFO reports 1.2.3.
+	// Update the upstream literal and leave the shell substitution intact.
+	if ref := derivedPkgver.FindStringSubmatch(pkgbuild); ref != nil {
+		matches := rawPkgver.FindAllStringSubmatchIndex(pkgbuild, 2)
+		if len(matches) != 1 {
+			return "", fmt.Errorf("expected a single version assignment for %s", ref[1])
+		}
+		match := matches[0]
+		name := pkgbuild[match[2]:match[3]]
+		start, end := match[4], match[5]
+		if name != ref[1] || strings.ReplaceAll(pkgbuild[start:end], "-", ".") != current {
+			return "", fmt.Errorf("could not match %s to pkgver %s", ref[1], current)
+		}
+		return pkgbuild[:start] + latest + pkgbuild[end:], nil
+	}
+	if strings.Contains(latest, "-") {
+		return "", fmt.Errorf("cannot write upstream version %s directly to pkgver", latest)
+	}
+	return strings.ReplaceAll(pkgbuild, current, latest), nil
 }
 
 func (action *BumpAction) updpkgsums(pkg *pack.Package) error {

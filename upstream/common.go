@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 )
 
@@ -13,13 +14,12 @@ var (
 	ErrVersionNotFound = errors.New("upstream version not found")
 )
 
-// httpGetJSON sends HTTP GET request to the given URL and writes JSON response to target struct.
-// Returns error if the request of JSON decoding fails.
-func httpGetJSON(url string, target interface{}, headers map[string]string) error {
+// httpGet returns the response body on success. The caller must close it.
+func httpGet(url string, headers map[string]string) (io.ReadCloser, error) {
 	client := http.Client{}
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		return fmt.Errorf("%w: GET %s %s", ErrRequestError, url, err)
+		return nil, fmt.Errorf("%w: GET %s %s", ErrRequestError, url, err)
 	}
 
 	for header, value := range headers {
@@ -28,17 +28,24 @@ func httpGetJSON(url string, target interface{}, headers map[string]string) erro
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: GET %s %s", ErrRequestError, url, err)
+		return nil, fmt.Errorf("%w: GET %s %s", ErrRequestError, url, err)
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp.Body, nil
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= http.StatusInternalServerError {
-		return fmt.Errorf("%w: GET %s status %d", ErrProviderError, url, resp.StatusCode)
+		return nil, fmt.Errorf("%w: GET %s status %d", ErrProviderError, url, resp.StatusCode)
 	}
+	return nil, fmt.Errorf("%w: GET %s status %d", ErrVersionNotFound, url, resp.StatusCode)
+}
 
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("%w: GET %s status %d", ErrVersionNotFound, url, resp.StatusCode)
+func httpGetJSON(url string, target interface{}, headers map[string]string) error {
+	body, err := httpGet(url, headers)
+	if err != nil {
+		return err
 	}
-
-	return json.NewDecoder(resp.Body).Decode(&target)
+	defer body.Close()
+	return json.NewDecoder(body).Decode(target)
 }
