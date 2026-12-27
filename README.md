@@ -121,6 +121,14 @@ It will just continue as usual without using your keys.
 - [gitlab.com](https://gitlab.com) and other GitLab instances - releases and tags API.
   Instances other than gitlab.com need to have `git` in domain name to be considered.
 - [pypi.org](https://pypi.org) - package metadata API.
+- [CRAN](https://cran.r-project.org) - package `DESCRIPTION` files.
+  Use a package URL like `https://cran.r-project.org/package=abctools` or a source tarball on `cran.r-project.org` or `cloud.r-project.org`.
+  For releases with a hyphen, keep the original version in `_pkgver` or `_cranver` for the tarball and derive the Arch version, e.g.:
+
+  ```bash
+  _pkgver=1.2-3
+  pkgver=${_pkgver//-/.}
+  ```
 
 ## Credits / resources
 

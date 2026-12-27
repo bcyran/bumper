@@ -85,6 +85,56 @@ func TestBumpAction_Success(t *testing.T) {
 	assert.Equal(t, expectedSrcinfo, string(srcinfo))
 }
 
+func TestUpdateDerivedPkgver(t *testing.T) {
+	for _, tc := range []struct {
+		pkgbuild string
+		current  string
+		latest   string
+		want     string
+	}{
+		{
+			"_pkgver=1.2-3\npkgver=${_pkgver//-/.}\nsource=(pkg_${_pkgver}.tar.gz)\n# 1.2.3",
+			"1.2.3", "1.2-4",
+			"_pkgver=1.2-4\npkgver=${_pkgver//-/.}\nsource=(pkg_${_pkgver}.tar.gz)\n# 1.2.3",
+		},
+		{
+			"_cranver='1.2.3'\npkgver=\"${_cranver//[:-]/.}\"",
+			"1.2.3", "1.3-1",
+			"_cranver='1.3-1'\npkgver=\"${_cranver//[:-]/.}\"",
+		},
+		{
+			"_pkgver=1.2-3\npkgver=${_pkgver//-/.}",
+			"1.2.3", "1.3.0",
+			"_pkgver=1.3.0\npkgver=${_pkgver//-/.}",
+		},
+	} {
+		got, err := updatePkgver(tc.pkgbuild, tc.current, tc.latest)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, got)
+	}
+}
+
+func TestBumpAction_UnsafePkgver(t *testing.T) {
+	for _, pkgbuild := range []string{
+		"pkgver=1.2.3",
+		"_pkgver=1.0-1\npkgver=${_pkgver//-/.}",
+		"_pkgver=1.2-3\npkgver=${_cranver//-/.}",
+		"_pkgver=1.2-3\n_pkgver=1.2-3\npkgver=${_pkgver//-/.}",
+	} {
+		pkg := makeOutdatedPackage(t.TempDir(), "1.2.3", "2", "1.2-4")
+		original := []byte(pkgbuild + "\npkgrel=2\n")
+		require.NoError(t, os.WriteFile(pkg.PkgbuildPath(), original, 0o644))
+
+		runner, runs := testutils.MakeFakeCommandRunner(&[]testutils.CommandRunnerRetval{})
+		result := NewBumpAction(runner).Execute(pkg)
+		assert.ErrorIs(t, result.GetError(), ErrBumpAction)
+		assert.Empty(t, *runs)
+		got, err := os.ReadFile(pkg.PkgbuildPath())
+		require.NoError(t, err)
+		assert.Equal(t, original, got)
+	}
+}
+
 func TestBumpAction_Skip(t *testing.T) {
 	// bump should be skipped because package is not outdated
 	pkg := &pack.Package{IsOutdated: false}
